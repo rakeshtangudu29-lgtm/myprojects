@@ -410,6 +410,10 @@ button.tstep.no.bad{border-color:color-mix(in srgb,var(--bad) 60%,transparent)}
 button.tstep.no.bad small{color:var(--bad)}
 button.tback{height:auto;align-self:center;padding:6px 12px;background:transparent;color:var(--ac);border:1px solid var(--bd2);font-size:12px;font-weight:600;border-radius:999px;margin-right:6px}
 button.tback:hover{background:var(--hov)}
+.sub{border:1px solid var(--bd);border-radius:10px;padding:12px;margin-top:10px;background:var(--card2)}
+.sub .fh{margin-bottom:8px}
+.sub .fh h3{font-size:13px;font-weight:600}
+td.srcf{color:var(--mut);font-size:12px}
 .card.flash{animation:cflash 1.1s ease-out}
 @keyframes cflash{0%{box-shadow:0 0 0 3px var(--ring)}100%{box-shadow:var(--shadow)}}
 .idmenu{position:fixed;z-index:90;min-width:176px;background:var(--card);border:1px solid var(--bd2);border-radius:10px;box-shadow:0 14px 36px rgba(0,0,0,.26);padding:5px;animation:pkin .12s var(--ease)}
@@ -559,6 +563,7 @@ button.edrop small{display:block;color:var(--mut);font-size:12.5px;margin-top:2p
     <div class="stoggles">
       <label class="tg"><input type="checkbox" id="part"><span>Partial match (slower)</span></label>
       <label class="tg"><input type="checkbox" id="hide" checked><span>Hide empty columns</span></label>
+      <label class="tg"><input type="checkbox" id="indiv"><span>Show individual files</span></label>
       <label class="tg"><input type="checkbox" id="exp" checked><span>Include orders when searching a route</span></label>
       <span class="shint"><kbd>/</kbd> focus · <kbd>Esc</kbd> clear</span>
     </div>
@@ -1418,6 +1423,7 @@ function stickPins(){
 }
 let curRows=[],curAll=[];
 let multiCache=null;
+let curGroups=[];
 function renderMulti(){
   const files=pv.multi,prev=$("previewPrev"),next=$("previewNext"),csv=$("previewCsv");
   const q=norm($("previewFilter").value||"");
@@ -2121,32 +2127,67 @@ function show(){
   let nd=0,nl=0,html="",shownRows=0;
   const byType={};
   detailList=[];closeDetail(true);
+  // files that differ only by a trailing -N (orders_data-1, -2 ...) are shown as one combined file
+  const groupName=n=>base(n).replace(/-\d+((?:\.snappy)?\.(?:parquet|csv))$/i,"$1");
+  const groups=[],gmap=new Map();
   for(const r of ordered){
     nd+=r.d.length;nl+=r.l.length;
     byType[r.s.type]=(byType[r.s.type]||0)+r.d.length+r.l.length;
-    const total=r.d.length+r.l.length,lim=limits.get(r.ri)||LIM;
-    const shown=[...r.d.map(i=>[i,0]),...r.l.map(i=>[i,1])].slice(0,lim);
-    shownRows+=shown.length;
-    let cols=r.s.cols.map((c,ci)=>ci);
-    if(hide)cols=cols.filter(ci=>{const c=r.s.cols[ci];return shown.some(([i])=>str(r.s.rows[i][c])!=="")});
-    const kn=ci=>norm(r.s.cols[ci]);
-    const lk=cols.map(ci=>LINKK.includes(kn(ci))?kn(ci):null);
-    html+=`<div class="card" data-ty="${r.s.type}"><div class="fh"><h3><i class="dot t-${r.s.type}"></i>${esc(base(r.s.name))}<span class="badge t">${LABEL[r.s.type]}</span><span class="badge">${r.d.length} match</span>${r.l.length?`<span class="badge l">${r.l.length} linked</span>`:""}</h3><button class="sec" data-dl="${r.ri}">Download CSV</button></div><div class="wrap"><table><tr>${cols.map(ci=>`<th>${esc(r.s.cols[ci])}</th>`).join("")}</tr>`;
-    for(const[i,l]of shown){
-      const row=r.s.rows[i];
-      html+=`<tr class="${l?"lk":""}" data-d="${detailList.length}">`;detailList.push({s:r.s,row});
-      cols.forEach((ci,k)=>{
-        const v=str(row[r.s.cols[ci]]),n=norm(v),q=hitVal(n);
-        const isLink=!q&&lk[k]&&n&&K[lk[k]].has(n);
-        const cls=[KEYS.includes(kn(ci))?"id":"",q?"m":isLink?"k":""].filter(Boolean).join(" ");
-        html+=`<td${cls?` class="${cls}"`:""}${v.length>30?` title="${esc(v)}"`:""}>${q&&partial?markPart(v,q):esc(v)}</td>`;
-      });
-      html+="</tr>";
-    }
-    html+="</table></div>";
-    if(total>lim)html+=`<div class="sum">Showing ${lim.toLocaleString()} of ${total.toLocaleString()} rows (CSV has all). <button class="sec" data-more="${r.ri}">Show ${Math.min(LIM*5,total-lim).toLocaleString()} more</button></div>`;
-    html+="</div>";
+    const folder=r.s.name.split("/").slice(0,-1).join("/"),key=r.s.type+"|"+folder+"|"+groupName(r.s.name);
+    let g=gmap.get(key);
+    if(!g){g={key,name:groupName(r.s.name),type:r.s.type,items:[]};gmap.set(key,g);groups.push(g)}
+    g.items.push(r);
   }
+  curGroups=groups;
+  const indiv=$("indiv").checked;
+  const cellsHtml=(s,row,cols)=>cols.map(c=>{
+    const v=str(row[c]),n=norm(v),q=hitVal(n),k=norm(c),lkk=LINKK.includes(k)?k:null;
+    const isLink=!q&&lkk&&n&&K[lkk].has(n);
+    const cls=[KEYS.includes(k)?"id":"",q?"m":isLink?"k":""].filter(Boolean).join(" ");
+    return `<td${cls?` class="${cls}"`:""}${v.length>30?` title="${esc(v)}"`:""}>${q&&partial?markPart(v,q):esc(v)}</td>`;
+  }).join("");
+  const visCols=(allCols,list)=>hide?allCols.filter(c=>list.some(([s,row])=>str(row[c])!=="")):allCols;
+  const tableHtml=(rowsL,allCols,src)=>{
+    const cols=visCols(allCols,rowsL.map(x=>[x.s,x.row]));
+    let h=`<div class="wrap"><table><tr>${src?"<th>source_file</th>":""}${cols.map(c=>`<th>${esc(c)}</th>`).join("")}</tr>`;
+    for(const x of rowsL){
+      h+=`<tr class="${x.l?"lk":""}" data-d="${detailList.length}">`;detailList.push({s:x.s,row:x.row});
+      if(src)h+=`<td class="srcf" title="${esc(x.s.name)}">${esc(fileLabel(x.s.name))}</td>`;
+      h+=cellsHtml(x.s,x.row,cols)+"</tr>";
+    }
+    return h+"</table></div>";
+  };
+  const rowsOf=r=>[...r.d.map(i=>({s:r.s,row:r.s.rows[i],l:0})),...r.l.map(i=>({s:r.s,row:r.s.rows[i],l:1}))];
+  groups.forEach((g,gi)=>{
+    const many=g.items.length>1;
+    if(!many){
+      const r=g.items[0],total=r.d.length+r.l.length,lim=limits.get(r.ri)||LIM,rl=rowsOf(r).slice(0,lim);
+      shownRows+=rl.length;
+      html+=`<div class="card" data-ty="${r.s.type}"><div class="fh"><h3><i class="dot t-${r.s.type}"></i>${esc(base(r.s.name))}<span class="badge t">${LABEL[r.s.type]}</span><span class="badge">${r.d.length} match</span>${r.l.length?`<span class="badge l">${r.l.length} linked</span>`:""}</h3><button class="sec" data-dl="${r.ri}">Download CSV</button></div>`+tableHtml(rl,r.s.cols,false);
+      if(total>lim)html+=`<div class="sum">Showing ${lim.toLocaleString()} of ${total.toLocaleString()} rows (CSV has all). <button class="sec" data-more="${r.ri}">Show ${Math.min(LIM*5,total-lim).toLocaleString()} more</button></div>`;
+      html+="</div>";
+      return;
+    }
+    const d=g.items.reduce((a,r)=>a+r.d.length,0),l=g.items.reduce((a,r)=>a+r.l.length,0);
+    html+=`<div class="card" data-ty="${g.type}"><div class="fh"><h3><i class="dot t-${g.type}"></i>${esc(g.name)}<span class="badge t">${LABEL[g.type]}</span><span class="badge t">${g.items.length} files</span><span class="badge">${d} match</span>${l?`<span class="badge l">${l} linked</span>`:""}</h3><button class="sec" data-dlg="${gi}">Download CSV</button></div>`;
+    if(indiv){
+      for(const r of g.items){
+        const total=r.d.length+r.l.length,lim=limits.get(r.ri)||LIM,rl=rowsOf(r).slice(0,lim);
+        shownRows+=rl.length;
+        html+=`<div class="sub"><div class="fh"><h3>${esc(base(r.s.name))}<span class="badge">${r.d.length} match</span>${r.l.length?`<span class="badge l">${r.l.length} linked</span>`:""}</h3><button class="sec" data-dl="${r.ri}">Download CSV</button></div>`+tableHtml(rl,r.s.cols,false);
+        if(total>lim)html+=`<div class="sum">Showing ${lim.toLocaleString()} of ${total.toLocaleString()} rows. <button class="sec" data-more="${r.ri}">Show ${Math.min(LIM*5,total-lim).toLocaleString()} more</button></div>`;
+        html+="</div>";
+      }
+    }else{
+      const allCols=[],seen=new Set();
+      for(const r of g.items)for(const c of r.s.cols)if(!seen.has(c)){seen.add(c);allCols.push(c)}
+      const all=g.items.flatMap(rowsOf),total=all.length,lim=limits.get(g.key)||LIM,rl=all.slice(0,lim);
+      shownRows+=rl.length;
+      html+=tableHtml(rl,allCols,true);
+      if(total>lim)html+=`<div class="sum">Showing ${lim.toLocaleString()} of ${total.toLocaleString()} rows (CSV has all). <button class="sec" data-more="${esc(g.key)}">Show ${Math.min(LIM*5,total-lim).toLocaleString()} more</button></div>`;
+    }
+    html+="</div>";
+  });
   const fileCt={};for(const r of ordered)fileCt[r.s.type]=(fileCt[r.s.type]||0)+1;
   const ARROW='<span class="tar" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>';
   const CHAIN=["orders","stops","routes","settlements"];
@@ -2175,7 +2216,17 @@ function show(){
 }
 $("out").addEventListener("click",e=>{
   const m=e.target.closest("[data-more]");
-  if(m){const ri=+m.dataset.more;limits.set(ri,(limits.get(ri)||LIM)+LIM*5);show();return}
+  if(m){const ri=/^\d+$/.test(m.dataset.more)?+m.dataset.more:m.dataset.more;limits.set(ri,(limits.get(ri)||LIM)+LIM*5);show();return}
+  const gb=e.target.closest("[data-dlg]");
+  if(gb){
+    const g=curGroups[+gb.dataset.dlg];if(!g)return;
+    const cols=[],seen=new Set();
+    for(const r of g.items)for(const c of r.s.cols)if(!seen.has(c)){seen.add(c);cols.push(c)}
+    const out=[["source_file"].concat(cols).map(cq).join(",")];
+    for(const r of g.items)for(const i of[...r.d,...r.l]){const row=r.s.rows[i];out.push([cq(base(r.s.name))].concat(cols.map(c=>cq(str(row[c])))).join(","))}
+    save(new Blob(["\ufeff"+out.join("\n")],{type:"text/csv"}),g.name.replace(/\.(parquet|csv)$/i,"").replace(/[\/\\]/g,"_")+"_results.csv");
+    return;
+  }
   const b=e.target.closest("[data-dl]");
   if(b){
     const r=view.res[+b.dataset.dl];
@@ -2192,6 +2243,7 @@ $("sum").addEventListener("click",e=>{
   }
 });
 $("hide").addEventListener("change",()=>{if(view)show();renderChecks()});
+$("indiv").addEventListener("change",()=>{if(view)show()});
 
 // ---------- export ----------
 const csvName=n=>n.replace(/\.(parquet|csv)$/i,"")+".csv";
